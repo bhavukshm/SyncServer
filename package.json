@@ -1,18 +1,16 @@
 {
   "name": "sync-gateway",
   "version": "1.0.0",
-  "description": "Lightweight bare-metal Node.js multi-service sync gateway and self-hosted sync server",
-  "main": "dist/index.js",
+  "description": "Simple zero-build Node.js multi-service sync server",
+  "main": "server.js",
   "type": "commonjs",
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
-    "dev": "tsx watch src/index.ts",
-    "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test dist/test/*.test.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
@@ -21,16 +19,7 @@
     "jose": "^5.9.6",
     "ws": "^8.18.1"
   },
-  "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/express": "^5.0.0",
-    "@types/node": "^22.13.10",
-    "@types/ws": "^8.5.14",
-    "tsx": "^4.19.3",
-    "typescript": "^5.7.3"
-  },
   "allowScripts": {
-    "better-sqlite3@13.2.0": true,
-    "esbuild@0.28.2": true
+    "better-sqlite3@13.2.0": true
   }
 }

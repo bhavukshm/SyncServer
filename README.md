@@ -1,64 +1,81 @@
-# Sync Gateway — Bare-Metal Multi-Service Sync Server
+# Sync Server
 
-A lightweight, plugin-based Node.js (TypeScript) sync gateway built to run natively via `systemd` on Ubuntu (no Docker required). A single server process routes HTTP and WebSocket traffic dynamically to independent SQLite-backed sync adapters via query parameters, headers, fallback cookies, or path prefixes.
+A simple, zero-build Node.js server (`node server.js`) that listens for HTTP and WebSocket sync requests and routes them dynamically to SQLite-backed adapters (`logseq`, `notes`, or your own).
 
-## Architecture
-
-- **Dynamic Router & Edge-Case Normalizer** ([`src/core/normalizer.ts`](src/core/normalizer.ts))
-  - Primary routing: `GET/POST/PUT/DELETE/WS /type?service=<service_name>`
-  - Handles malformed client appends like `/type?service=logseq/graphs/my-graph` or `/type?service=logseq/graphs?since=0`
-  - Preserves subpaths (`/type/api/graphs?service=logseq`), reads `X-Service-Name` headers, and optionally sets/reads an `HttpOnly` fallback cookie (`sync_service`) so sub-requests that drop query params keep their service context
-- **Plugin Registry** ([`src/services.config.ts`](src/services.config.ts))
-  - Register new `ServiceAdapter` implementations (`init()`, `handleHttp()`, `handleUpgrade()`, `healthCheck()`, `backup()`) without modifying the core server
-- **Included Service Modules**
-  - `service=logseq` ([`src/services/logseq/`](src/services/logseq/adapter.ts)): Logseq DB sync compatible backend with SQLite journal (`db.sqlite`), binary asset `prepare`/`PUT`/`complete`/`GET` storage (`assets/`), real-time WebSocket `pull` / `tx/batch` sync, and `bypass` / `jwt` / `cognito` auth modes.
-  - `service=notes` ([`src/services/notes/`](src/services/notes/adapter.ts)): Generic JSON/Markdown document & KV sync reference adapter with Bearer auth, revision/timestamp optimistic concurrency (`409 Conflict`), soft-delete tombstones, and batch delta `/notes/sync`.
-
-## Quick Start (Local Development)
+## Quick Start (2 Commands)
 
 ```bash
-cp .env.example .env
 npm install
-npm run build
-npm test
-npm start
+node server.js
 ```
 
-## Bare-Metal Ubuntu Deployment (`systemd`)
+That's it — no build step, no extra users, and SQLite databases are created automatically under `./data/`.
 
-1. **Install Node.js 22 LTS & SQLite CLI:**
-   ```bash
-   sudo apt-get update && sudo apt-get install -y sqlite3 rsync rclone build-essential
-   # Install Node.js 22 LTS (e.g. via NodeSource or nvm/tarball)
-   ```
+By default it listens on `http://0.0.0.0:8787`. Verify it is running:
+```bash
+curl http://localhost:8787/health
+```
 
-2. **Create system user and directories:**
-   ```bash
-   sudo useradd --system --home /opt/sync-gateway --shell /usr/sbin/nologin syncgateway
-   sudo mkdir -p /opt/sync-gateway/data/logseq/assets /opt/sync-gateway/data/notes
-   sudo cp -r . /opt/sync-gateway/
-   cd /opt/sync-gateway
-   sudo npm ci --omit=dev || sudo npm install
-   sudo npm run build
-   sudo cp .env.example .env
-   # Edit /opt/sync-gateway/.env with your tokens, domain, and auth settings
-   sudo chown -R syncgateway:syncgateway /opt/sync-gateway
-   ```
+### Optional `.env`
+Copy `.env.example` to `.env` if you want to change the port, data folder, or add an `API_TOKEN`:
+```bash
+cp .env.example .env
+```
 
-3. **Enable and start `systemd` service:**
-   ```bash
-   sudo cp /opt/sync-gateway/deploy/sync-gateway.service /etc/systemd/system/sync-gateway.service
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now sync-gateway
-   sudo journalctl -u sync-gateway -f
-   ```
+---
 
-4. **Configure Reverse Proxy:**
-   - **Caddy:** Use [`deploy/Caddyfile`](deploy/Caddyfile)
-   - **Nginx:** Use [`deploy/nginx.conf`](deploy/nginx.conf)
+## How Requests Are Routed
 
-5. **Schedule SQLite Hot Backups (`cron`):**
-   ```bash
-   # Hourly SQLite .backup + optional rclone off-site sync
-   0 * * * * RCLONE_REMOTE="b2:my-backups/sync-gateway" /opt/sync-gateway/deploy/backup.sh >> /var/log/sync-gateway-backup.log 2>&1
-   ```
+Both HTTP and WebSocket requests route to the matching service via `?service=<name>`:
+
+- **Logseq DB Sync:** `https://mywebaddress.com/type?service=logseq` (HTTP + WebSocket)
+- **Notes Sync:** `https://mywebaddress.com/type?service=notes` (HTTP + WebSocket)
+
+Malformed client URLs like `/type?service=logseq/graphs` or `/type?service=logseq/graphs?since=0` are automatically normalized, and `X-Service-Name` headers or `sync_service` cookies are used as fallbacks if a client drops query parameters on follow-up requests.
+
+---
+
+## Usage Examples
+
+### Notes Sync (`service=notes`)
+```bash
+# Save / update a note
+curl -X PUT "http://localhost:8787/type/notes/my-note?service=notes" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Todo","content":"Buy milk","format":"markdown"}'
+
+# Fetch a note
+curl "http://localhost:8787/type/notes/my-note?service=notes"
+
+# Update with revision conflict check (returns 409 if stale)
+curl -X PUT "http://localhost:8787/type/notes/my-note?service=notes" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Buy oat milk","expectedRevision":1}'
+```
+
+### Logseq DB Sync (`service=logseq`)
+Set your Logseq Custom Sync Server URL to `https://mywebaddress.com/type?service=logseq`.
+- Graphs: `GET/POST /type/graphs?service=logseq`
+- Transactions: `GET/POST /type/graphs/:id/txs?service=logseq`
+- Assets: `POST /type/assets?service=logseq` (`prepare` / `complete`) and `PUT/GET /type/assets/:key?service=logseq`
+- Real-time sync: WebSocket `ws://localhost:8787/type?service=logseq&graphId=<id>` (`pull`, `tx/batch`, `ping`)
+
+---
+
+## Optional Production Setup (Ubuntu)
+
+- **Run in background with `systemd`:** Edit `WorkingDirectory` and `User` in [`sync-gateway.service`](sync-gateway.service), then:
+  ```bash
+  sudo cp sync-gateway.service /etc/systemd/system/
+  sudo systemctl enable --now sync-gateway
+  ```
+- **HTTPS Reverse Proxy:** Use [`Caddyfile`](Caddyfile) or [`nginx.conf`](nginx.conf).
+- **Automated SQLite Backups:** Run [`backup.sh`](backup.sh) via `cron` (uses `sqlite3 .backup` + optional `rclone`).
+
+---
+
+## Adding a New Service
+
+1. Create `services/myservice.js` implementing `init()`, `handleHttp(req, res)`, `handleUpgrade(req, socket, head)`, `healthCheck()`, and `backup()`.
+2. Register it in [`services.config.js`](services.config.js).
+3. Add it to `ENABLED_SERVICES` in `.env` (or default list) and restart `node server.js`.

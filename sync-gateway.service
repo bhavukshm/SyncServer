@@ -1,0 +1,17 @@
+[Unit]
+Description=Sync Gateway (Node.js Sync Server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Replace with your Ubuntu username and repo path
+User=ubuntu
+WorkingDirectory=/home/ubuntu/SyncServer
+EnvironmentFile=-/home/ubuntu/SyncServer/.env
+ExecStart=/usr/bin/node /home/ubuntu/SyncServer/server.js
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
