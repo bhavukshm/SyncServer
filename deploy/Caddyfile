@@ -1,0 +1,38 @@
+# Caddy v2 reverse proxy configuration for Sync Gateway
+# Place in /etc/caddy/Caddyfile (or import from /etc/caddy/conf.d/sync-gateway.caddy)
+#
+# Caddy automatically:
+# - Obtains and renews TLS certificates via Let's Encrypt
+# - Preserves the full URI path AND query string (?service=logseq, ?service=notes, etc.)
+# - Upgrades WebSocket connections (Connection: Upgrade, Upgrade: websocket) transparently
+# - Sets X-Forwarded-For, X-Forwarded-Proto, and X-Forwarded-Host
+
+mywebaddress.com {
+    encode zstd gzip
+
+    # Allow large Logseq binary asset uploads (matches LOGSEQ_MAX_ASSET_BYTES=100MB)
+    request_body {
+        max_size 110MB
+    }
+
+    # Global health check
+    handle /health {
+        reverse_proxy 127.0.0.1:8787
+    }
+
+    # Dynamic service gateway (/type?service=..., /type/<subpath>?service=..., WebSockets, /s/<service>/...)
+    handle {
+        reverse_proxy 127.0.0.1:8787 {
+            header_up Host {upstream_hostport}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+
+            # Keep WebSocket & long-lived sync streams open
+            transport http {
+                read_timeout 300s
+                write_timeout 300s
+            }
+        }
+    }
+}
